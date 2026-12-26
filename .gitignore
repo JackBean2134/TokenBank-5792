@@ -1,0 +1,16 @@
+# dependencies
+node_modules/
+front/node_modules/
+
+# builds
+front/dist/
+contract/out/
+contract/cache/
+
+# env & local
+.env
+front/.env.local
+*.log
+
+# os
+.DS_Store
