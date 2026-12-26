@@ -111,3 +111,37 @@ await waitForCallsStatus(walletClient, { id: result.id }); // wallet_getCallsSta
 
 - 本项目聚焦 TokenBank 与 EIP-5792；讲师仓库里的 ERC-7715（`/permit`）页面不在本项目范围内。
 - `front/src/config.ts` 内置了 Sepolia 与 Anvil 的部署地址；默认目标链可用 `VITE_CHAIN_ID` 修改。
+
+## 作业验收记录（2026-12-26 · Sepolia 实测）
+
+账号：`0xf7786E7e83B1f1436eab3D6512074Ad7Dee6922A`
+
+### 1. 传统方式（分两步独立调用，作为对照）
+
+| 步骤 | 交易哈希 | 区块 | 说明 |
+|---|---|---|---|
+| 1. 授权 | `0x72e48f4df690eec5cc2394bc68f241e1f8ea503cac687b34b88ddf07f9dc1836` | 12414453 | `approve(TokenBank, 113 OS3)`，Approval 事件 |
+| 2. 存款 | `0x93bff4b87e7cbb6a601e2ef74404ce37db2bb6ba99e918a300954fe6cf70cd4f` | 12414455 | `deposit(113 OS3)`，Deposit 事件 |
+| 取款 | `0xb26feb4104751c9d7ab1df3c8676ef704293e6d216bf4d776fbe36ec95778791` | 12414461 | `withdraw(113 OS3)`，Withdraw 事件 |
+
+### 2. 切换 EIP-7702 智能账户
+
+- 升级交易（type 4）：`0xf5c2ce3eca94e1318fbec3f085f81e0fd4f58023299d5d03c0f6d96b451394a2`（区块 12414469）
+  - `authorizationList` 项：`chainId = 0xaa36a7`（Sepolia）、`address = 0x63c0c19a282a1b52b07dd5a65b58948a07dae32b`（MetaMask EIP-7702 Delegator）、`nonce = 0x5b`、`yParity / r / s` 签名 —— 与课件 `[chain_id, address, nonce, y_parity, r, s]` 六个字段一一对应
+- 升级后账户 `code` = `0xef0100` + `63c0c19a282a1b52b07dd5a65b58948a07dae32b`（23 字节 = 3 字节前缀 + 20 字节地址）
+- 期间还有一笔 type 4 交易 `0x9e5739c867c267a58db8b10e6dcb18f0c8bd75235a1cf673c2eee3568af3ccc5`（区块 12414467）：其 `authorizationList.address = 0x000…000`，即清空委托、切回普通 EOA —— 正好对应「切回 EOA 等价于授权 address(0)」；随后被升级交易重新设为智能账户
+
+### 3. EIP-5792 一笔交易完成 approve + deposit
+
+- 前端调用：`sendCalls(walletClient, { forceAtomic: true, calls: [approve, deposit] })`，MetaMask 返回批次 ID `0xb7e16f1f8eff419d8c7d83f6d65d773d`
+- 链上交易（type 4）：`0xf5c2ce3eca94e1318fbec3f085f81e0fd4f58023299d5d03c0f6d96b451394a2`（区块 12414469，与升级同一条交易）
+  - 同一笔交易的 logs 依次为：`Approval(user, TokenBank, 113 OS3)` → `Transfer(user → TokenBank, 113 OS3)` → `Deposit(user, 113 OS3)`，说明 approve 与 deposit 在一条交易内原子完成
+- 前后状态对比：
+
+| 指标 | 操作前 | 操作后 |
+|---|---|---|
+| ERC20 代币余额 | 1,000,000 OS3 | 999,887 OS3 |
+| TokenBank 存款 | 0 OS3 | 113 OS3 |
+| 当前授权额度 | 0 OS3 | 0 OS3 |
+
+（当前授权额度在批处理结束后回到 0：approve 给 TokenBank 的额度被 deposit 内的 transferFrom 用尽）
